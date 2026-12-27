@@ -27,12 +27,11 @@ struct he_so {
 	void (*hs_data_ready)(struct sock *);
 };
 
-static const char http[] =
-	"HTTP/1.0 200 OK\r\n"
-	"Server: bench_linux\r\n"
-	"Content-Type: text/html\r\n"
-	"Connection: close\r\n"
-	"Hi\r\n\r\n";
+static const char http[] = "HTTP/1.0 200 OK\r\n"
+			   "Server: bench_linux\r\n"
+			   "Content-Type: text/html\r\n"
+			   "Connection: close\r\n"
+			   "Hi\r\n\r\n";
 static char *httpbuf;
 static int httplen;
 static struct he_thr he_thr[NR_CPUS];
@@ -67,7 +66,7 @@ he_socket2(struct socket *so, struct socket **aso)
 	int rc;
 
 	rc = sock_create_lite(so->sk->sk_family, so->sk->sk_type,
-	                      so->sk->sk_protocol, aso);
+			      so->sk->sk_protocol, aso);
 	if (rc < 0) {
 		D("sock_create_lite() failed (%d)", -rc);
 		return rc;
@@ -114,7 +113,8 @@ he_data_ready(struct sock *sk)
 		data_ready = sk->sk_data_ready;
 	} else {
 		he_soqueue(s);
-		D("data_ready: cpu=%d, port=%hu", smp_processor_id(), s->hs_port);
+		D("data_ready: cpu=%d, port=%hu", smp_processor_id(),
+		  s->hs_port);
 	}
 	read_unlock_bh(&sk->sk_callback_lock);
 	if (data_ready != NULL) {
@@ -154,7 +154,8 @@ he_read(struct work_struct *w)
 		vec.iov_len = sizeof(buf);
 		vec.iov_base = buf;
 		msg.msg_flags = MSG_DONTWAIT;
-		iov_iter_kvec(&msg.msg_iter, READ|ITER_KVEC, &vec, 1, sizeof(buf));
+		iov_iter_kvec(&msg.msg_iter, READ | ITER_KVEC, &vec, 1,
+			      sizeof(buf));
 		len = sock_recvmsg(s->hs_so, &msg, MSG_DONTWAIT);
 		if (len > 0) {
 			vec.iov_base = httpbuf;
@@ -163,10 +164,11 @@ he_read(struct work_struct *w)
 			msg.msg_namelen = 0;
 			msg.msg_control = NULL;
 			msg.msg_controllen = 0;
-			msg.msg_flags = MSG_DONTWAIT|MSG_NOSIGNAL;
+			msg.msg_flags = MSG_DONTWAIT | MSG_NOSIGNAL;
 			kernel_sendmsg(s->hs_so, &msg, &vec, 1, vec.iov_len);
 			kernel_sock_shutdown(s->hs_so, SHUT_RDWR);
-			D("send: cpu=%d, port=%hu", smp_processor_id(), s->hs_port);
+			D("send: cpu=%d, port=%hu", smp_processor_id(),
+			  s->hs_port);
 		}
 	} else {
 		he_sodel(s);
@@ -198,7 +200,8 @@ he_accept(struct work_struct *w)
 		}
 		sk = aso->sk;
 		write_lock_bh(&sk->sk_callback_lock);
-		rc = aso->ops->getname(aso, (struct sockaddr *)&sin, sizeof(sin));
+		rc = aso->ops->getname(aso, (struct sockaddr *)&sin,
+				       sizeof(sin));
 		if (rc < 0) {
 			goto err1;
 		}
@@ -224,7 +227,7 @@ he_accept(struct work_struct *w)
 err1:
 	write_unlock_bh(&aso->sk->sk_callback_lock);
 err:
-	sock_release(aso);	
+	sock_release(aso);
 }
 
 static void
@@ -276,8 +279,8 @@ he_init(void)
 		}
 		INIT_WORK(&t->ht_work, he_accept);
 		snprintf(slabnam, sizeof(slabnam), "%s-%d", MODNAM, i);
-		t->ht_slab = kmem_cache_create(slabnam, sizeof(struct he_so),
-		                               0, SLAB_HWCACHE_ALIGN, NULL);
+		t->ht_slab = kmem_cache_create(slabnam, sizeof(struct he_so), 0,
+					       SLAB_HWCACHE_ALIGN, NULL);
 		if (t->ht_slab == NULL) {
 			goto err;
 		}
@@ -287,13 +290,13 @@ he_init(void)
 		}
 		opt = 1;
 		rc = kernel_setsockopt(so, SOL_SOCKET, SO_REUSEADDR,
-		                       (void *)&opt, sizeof(opt));
+				       (void *)&opt, sizeof(opt));
 		if (rc < 0) {
 			goto err;
 		}
 		opt = 1;
 		rc = kernel_setsockopt(so, SOL_SOCKET, SO_REUSEPORT,
-		                       (void *)&opt, sizeof(opt));
+				       (void *)&opt, sizeof(opt));
 		if (rc < 0) {
 			goto err;
 		}
@@ -329,5 +332,4 @@ he_exit(void)
 	he_cleanup();
 }
 
-module_init(he_init)
-module_exit(he_exit)
+module_init(he_init) module_exit(he_exit)

@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konstantin Kogdenko <k.kogdenko@gmail.com>
+Date: Mon, 23 Nov 2026 19:18:56 +0300
+Subject: [PATCH 6/6] linux/ice: request a tx descriptor write-back once per 32
+ descriptors
+
+txsync set RS (report status) on every tx descriptor, so the NIC wrote
+back each one. On an E810 (100G) this capped a port at ~24 Mpps of
+64 byte frames, whatever the number of rings: one ring did 24 Mpps,
+four rings 22 Mpps together, with the rings full and the cpus partly
+idle. DPDK, which sets RS once per 32 descriptors, sends 117 Mpps.
+
+Set RS on the last descriptor of each block of 32 and on the last
+descriptor of each batch. The reclaim checks DD only on those: of the
+pending descriptors, the first one with RS is the end of the block of
+next_to_clean, or the last one sent if it comes first; when it is
+done, so are all the descriptors before it. ice wants the ring size to
+be a multiple of 32, so the blocks don't cross the wrap.
+
+pkt-gen -f tx, 64 byte frames, E810-CQDA2, Ryzen 9 5950X:
+
+  rings   before     after
+  1       24 Mpps    35 Mpps
+  2       22 Mpps    70 Mpps
+  4       22 Mpps    82 Mpps
+  8       -         116 Mpps (DPDK testpmd: 117)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ LINUX/ice_netmap_linux.h | 69 ++++++++++++++++++++++++++++------------
+ 1 file changed, 48 insertions(+), 21 deletions(-)
+
+diff --git a/LINUX/ice_netmap_linux.h b/LINUX/ice_netmap_linux.h
+index f83588ef..0d2de71f 100644
+--- a/LINUX/ice_netmap_linux.h
++++ b/LINUX/ice_netmap_linux.h
+@@ -43,10 +43,12 @@ ice_netmap_txsync(struct netmap_kring *kring, int flags)
+ 	u_int const lim = kring->nkr_num_slots - 1;
+ 	u_int const head = kring->rhead;
+ 	/*
+-	 * interrupts on every tx packet are expensive so request
+-	 * them every half ring, or where NS_REPORT is set
++	 * Descriptor write-backs on every tx packet are expensive: request
++	 * them (RS) once per rs_thresh descriptors. ice wants the ring size
++	 * to be a multiple of 32, so the blocks don't cross the wrap
+ 	 */
+-	//u_int report_frequency = kring->nkr_num_slots >> 1;
++	u_int const rs_thresh = kring->nkr_num_slots % 32 == 0 ? 32 : 1;
++	u_int tail, last, rs;
+ 
+ 	/* device-specific */
+ 	struct ice_netdev_priv *np = netdev_priv(ifp);
+@@ -124,13 +126,18 @@ ice_netmap_txsync(struct netmap_kring *kring, int flags)
+ 			if (!(slot->flags & NS_MOREFRAG)) {
+ 				hw_flags |= ((u64)(ICE_TX_DESC_CMD_EOP) <<
+ 						ICE_TXD_QW1_CMD_S);
+-				//if (slot->flags & NS_REPORT || nic_i == 0 ||
+-				//		nic_i == report_frequency) {
+-				//	hw_flags |= ((u64)ICE_TX_DESC_CMD_RS <<
+-				//			ICE_TXD_QW1_CMD_S);
+-				//}
+ 			}
+-			hw_flags |= ((u64)ICE_TX_DESC_CMD_RS << ICE_TXD_QW1_CMD_S);
++			/*
++			 * The NIC writes back each RS descriptor: RS on every
++			 * one caps the ring at ~24 Mpps. Request it on the
++			 * last descriptor of each block of rs_thresh, and on
++			 * the last one of the batch, see the reclaim below
++			 */
++			if (nic_i % rs_thresh == rs_thresh - 1 ||
++					nm_next(nm_i, lim) == head) {
++				hw_flags |= ((u64)ICE_TX_DESC_CMD_RS <<
++						ICE_TXD_QW1_CMD_S);
++			}
+ 			if (slot->flags & NS_BUF_CHANGED) {
+ 				/* buffer has changed, reload map */
+ 				//netmap_reload_map(na, txr->dma.tag, txbuf->map, addr);
+@@ -165,25 +172,45 @@ ice_netmap_txsync(struct netmap_kring *kring, int flags)
+ 	/*
+ 	 * Second part: reclaim buffers for completed transmissions.
+ 	 */
++	/*
++	 * The NIC completes in order, and writes DD only in the RS
++	 * descriptors: the last one of each block of rs_thresh and the last
++	 * one sent (`last`). Of the pending descriptors, the first RS one is
++	 * the end of the block of next_to_clean, or `last` if it comes first.
++	 * A done RS descriptor completes all the descriptors before it
++	 */
++	tail = netmap_idx_k2n(kring, kring->nr_hwcur);
+ 	nic_i = txr->next_to_clean;
+ 	nm_i = netmap_idx_n2k(kring, nic_i);
+-	for (n = 0; ; n++) {
+-		struct ice_tx_desc *curr = ICE_TX_DESC(txr, nic_i);
+-		struct netmap_slot *slot;
+-		uint64_t paddr;
+-
++	n = 0;
++	while (nic_i != tail) {
++		struct ice_tx_desc *curr;
++		u_int k, d_last;
++
++		last = nm_prev(tail, lim);
++		/* The end of the block: in this lap, at or after nic_i */
++		rs = nic_i - nic_i % rs_thresh + rs_thresh - 1;
++		/* `last` may have wrapped: compare the distances from nic_i */
++		d_last = last >= nic_i ? last - nic_i : last + lim + 1 - nic_i;
++		if (d_last < rs - nic_i)
++			rs = last;
++		curr = ICE_TX_DESC(txr, rs);
+ 		if (!(curr->cmd_type_offset_bsz &
+ 					cpu_to_le64(ICE_TX_DESC_DTYPE_DESC_DONE)))
+ 			break;
+-		curr->buf_addr = 0;
+ 		curr->cmd_type_offset_bsz = 0;
+-		slot = &ring->slot[nm_i];
+-		(void)PNMB_O(kring, slot, &paddr);
+-		netmap_sync_map_cpu(na, (bus_dma_tag_t) na->pdev,
+-				&paddr, slot->len, NR_TX);
++		/* Done: rs and all the descriptors before it */
++		for (k = rs - nic_i + 1; k; k--) {
++			struct netmap_slot *slot = &ring->slot[nm_i];
++			uint64_t paddr;
+ 
+-		nm_i = nm_next(nm_i, lim);
+-		nic_i = nm_next(nic_i, lim);
++			(void)PNMB_O(kring, slot, &paddr);
++			netmap_sync_map_cpu(na, (bus_dma_tag_t) na->pdev,
++					&paddr, slot->len, NR_TX);
++			nm_i = nm_next(nm_i, lim);
++			nic_i = nm_next(nic_i, lim);
++			n++;
++		}
+ 	}
+ 	if (n) {
+ 		txr->next_to_clean = nic_i;

@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konstantin Kogdenko <k.kogdenko@gmail.com>
+Date: Mon, 23 Nov 2026 19:18:56 +0300
+Subject: [PATCH 1/6] linux/mlx5: fix a truncated hunk in the MLNX_EN 24.10
+ patch
+
+The en_main.c hunk "@@ -7504,6 +7562,11 @@" in
+final-patches/mellanox--mlx5--24.10 counts 6 lines of the original
+but has only 5: the blank line after "return 0;" is missing. patch(1)
+then reads the next hunk header as the missing line and rejects the
+whole patch:
+
+  patch: **** malformed patch at line ...: @@ -7544,6 +7602,11 @@
+
+so the mlx5 driver can't be built. Add the missing context line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ LINUX/final-patches/mellanox--mlx5--24.10 | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/LINUX/final-patches/mellanox--mlx5--24.10 b/LINUX/final-patches/mellanox--mlx5--24.10
+index 8866086d..101c42ff 100644
+--- a/LINUX/final-patches/mellanox--mlx5--24.10
++++ b/LINUX/final-patches/mellanox--mlx5--24.10
+@@ -333,6 +333,7 @@ index ad3931d..16e62e1 100644
+ +
+  	mlx5e_params_print_info(mdev, &priv->channels.params);
+  	return 0;
++ 
+ @@ -7544,6 +7602,11 @@ static int _mlx5e_probe(struct auxiliary_device *adev)
+  
+  	mlx5e_dcbnl_init_app(priv);

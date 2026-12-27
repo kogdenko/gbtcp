@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konstantin Kogdenko <k.kogdenko@gmail.com>
+Date: Mon, 23 Nov 2026 19:18:56 +0300
+Subject: [PATCH 2/6] linux/mlx5: build the TC_CT objects into the renamed
+ module
+
+The MLNX_EN 24.10 patch renames the module to
+mlx5_core$(NETMAP_DRIVER_SUFFIX) and moves every
+mlx5_core-$(CONFIG_...) object list to the new name, but leaves
+mlx5_core-$(CONFIG_MLX5_TC_CT) as it was. With CONFIG_MLX5_TC_CT the
+connection tracking objects (en/tc_ct.o, en/tc/ct_fs_*.o,
+en/tc/act/ct.o) go to a mlx5_core module that is no longer built,
+and the renamed module misses their symbols.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ LINUX/final-patches/mellanox--mlx5--24.10 | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/LINUX/final-patches/mellanox--mlx5--24.10 b/LINUX/final-patches/mellanox--mlx5--24.10
+index 101c42ff..d07653e7 100644
+--- a/LINUX/final-patches/mellanox--mlx5--24.10
++++ b/LINUX/final-patches/mellanox--mlx5--24.10
+@@ -64,7 +64,8 @@ index 49d9987..d9f4e09 100644
+  					en/tc/act/vlan.o en/tc/act/vlan_mangle.o en/tc/act/mpls.o \
+ @@ -67,60 +66,60 @@ mlx5_core-$(CONFIG_MLX5_CLS_ACT)     += en/tc/act/act.o en/tc/act/drop.o en/tc/a
+  
+- mlx5_core-$(CONFIG_MLX5_TC_CT) += en/tc_ct.o en/tc/ct_fs_dmfs.o en/tc/ct_fs_smfs.o en/tc/act/ct.o
++-mlx5_core-$(CONFIG_MLX5_TC_CT) += en/tc_ct.o en/tc/ct_fs_dmfs.o en/tc/ct_fs_smfs.o en/tc/act/ct.o
+++mlx5_core$(NETMAP_DRIVER_SUFFIX)-$(CONFIG_MLX5_TC_CT) += en/tc_ct.o en/tc/ct_fs_dmfs.o en/tc/ct_fs_smfs.o en/tc/act/ct.o
+  
+ -mlx5_core-$(CONFIG_MLX5_TC_SAMPLE)   += en/tc/sample.o
+ +mlx5_core$(NETMAP_DRIVER_SUFFIX)-$(CONFIG_MLX5_TC_SAMPLE)   += en/tc/sample.o

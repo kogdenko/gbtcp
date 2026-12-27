@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konstantin Kogdenko <k.kogdenko@gmail.com>
+Date: Sat, 12 Dec 2026 05:31:00 +0000
+Subject: [PATCH 8/8] linux/mlx5: pass the options to xsk_buff_get_metadata()
+
+Upstream Linux added an `options` argument to xsk_buff_get_metadata(),
+and some distro kernels backported it (e.g. Ubuntu 6.8.0-151). MLNX_EN
+releases older than that call it with two arguments in en/xsk/tx.c,
+which then fails to build against those kernels.
+
+When the kernel's include/net/xdp_sock_drv.h takes the options, pass
+desc.options, as the in-tree driver does, before MLNX_EN's configure.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ LINUX/mlx5-config.sh_ | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/LINUX/mlx5-config.sh_ b/LINUX/mlx5-config.sh_
+--- a/LINUX/mlx5-config.sh_
++++ b/LINUX/mlx5-config.sh_
+@@ -15,4 +15,11 @@
+ 		drivers/net/ethernet/mellanox/mlx5/core/en_main.c
+ fi
+ 
++# Some distro kernels (e.g. Ubuntu 6.8.0-151) backported the `options`
++# argument of xsk_buff_get_metadata(), which older MLNX_EN releases don't pass.
++if grep -q 'xsk_buff_get_metadata(.*u32 options' @KSRC@/include/net/xdp_sock_drv.h 2>/dev/null; then
++	sed -i -e 's/xsk_buff_get_metadata(pool, desc\.addr)/xsk_buff_get_metadata(pool, desc.addr, desc.options)/' \
++		drivers/net/ethernet/mellanox/mlx5/core/en/xsk/tx.c
++fi
++
+ ./configure --mlnx_en --kernel-version=$LINVER --kernel-sources=@KSRC@ -j$(nproc)
+-- 
+2.43.0

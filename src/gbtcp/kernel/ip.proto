@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package gt;
+
+import "gbtcp/kernel/inet.proto";
+
+// Values of `enum gt_dev_io`
+enum DevIo {
+	DEV_IO_NETMAP = 0;
+	DEV_IO_XDP = 1;
+};
+
+message IpLinkAdd {
+	string dev = 1;
+	DevIo io = 2;
+};
+
+message IpLinkAddReply {
+};
+
+message IpLinkDel {
+	string dev = 1;
+};
+
+message IpLinkDelReply {
+};
+
+message IpLinkSet {
+	string dev = 1;
+	bool up = 2;
+
+	// Instead of `up`: bind queue `queue` to worker `worker`. Done once
+	// the reply comes. Refused while a queue scheduler is set
+	bool pin = 3;
+	uint32 queue = 4;
+	uint32 worker = 5;
+};
+
+message IpLinkSetReply {
+};
+
+message IpAddressAdd {
+	string dev = 1;
+	ip4_address address = 2;
+};
+
+message IpAddressAddReply {
+};
+
+message IpRouteAdd {
+	string dev = 1;
+	ip4_address dst = 2;
+	uint32 pfx = 3;
+	ip4_address via = 4;
+};
+
+message IpRouteAddReply {
+};
+
+message IpForwardingSet {
+	bool enable = 1;
+};
+
+message IpForwardingSetReply {
+};
+
+message ArpAdd {
+	ip4_address host = 1;
+	eth_address hwaddr = 2;
+};
+
+message ArpAddReply {
+};
+
+message IpRouteDump {
+};
+
+message IpRouteDetails {
+	string dev = 1;
+	ip4_address dst = 2;
+	uint32 pfx = 3;
+	ip4_address via = 4;
+};
+
+message IpLinkDump {
+	string dev = 1;
+};
+
+message IpLinkDetails {
+	string dev = 1;
+	uint32 ifindex = 2;
+
+	uint32 flags = 3;
+	eth_address hwaddr = 4;
+
+	uint64 rx_pkts = 5;
+	uint64 rx_drop = 6;
+	uint64 rx_bytes = 7;
+
+	uint64 tx_pkts = 8;
+	uint64 tx_drop = 9;
+	uint64 tx_bytes = 10;
+
+	// A host interface has the ifindex of its phy
+	bool host = 11;
+
+	uint32 nr_queues = 12;
+};

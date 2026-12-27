@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package gt;
+
+import "gbtcp/kernel/inet.proto";
+
+message CgnatStaticMappingAdd {
+	uint32 nat_id = 1;
+	ip4_address i2o_src = 2;
+	ip4_address o2i_dst = 3;
+};
+
+message CgnatStaticMappingAddReply {
+};

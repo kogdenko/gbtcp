@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package gt;
+
+message WorkerAdd {
+	uint32 pid = 1;
+	uint32 tid = 2;
+};
+
+message WorkerAddReply {
+	uint32 worker_index = 1;
+	repeated string modules = 2;
+};
+
+// A worker that gbtcpd runs as its own thread. The reply comes once the
+// thread is attached
+message WorkerThreadAdd {
+	// Pin the thread to `cpu`. Otherwise it runs where gbtcpd does
+	bool pin = 1;
+	uint32 cpu = 2;
+};
+
+message WorkerThreadAddReply {
+	uint32 worker_index = 1;
+};
+
+message ModuleLoad {
+	string name = 1;
+};
+
+message ModuleLoadReply {
+};
+
+message WorkerModuleLoad {
+	string name = 1;
+};
+
+message WorkerModuleLoadReply {
+};
+
+message WorkerQueueOwner {
+	uint32 ifindex = 1;
+	uint32 queue_index = 2;
+	bool own = 3;
+	// With ifindex, names the interface: see gt_interface::if_is_host
+	bool host = 4;
+};
+
+message WorkerQueueOwnerReply {
+};

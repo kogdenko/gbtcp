@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konstantin Kogdenko <k.kogdenko@gmail.com>
+Date: Mon, 23 Nov 2026 17:21:12 +0000
+Subject: [PATCH 7/7] linux/mlx5: switch the port to netmap mode once, not on
+ every ring
+
+netmap calls nm_register whenever a kring changes mode, not only on the
+first register and the last unregister, and mlx5e_netmap_reg reopened
+all the channels every time: ~0.25 s without rx on any queue. gbtcp
+opens the rings of a port one at a time and hands them to its workers,
+closing and reopening them: with 16 queues the port was switched ~160
+times, ~30 s in which most connections failed.
+
+The port is now switched with the first user and the last one only. In
+netmap mode all the hardware krings are on, used or not: their netmap
+rings are created with the port and kept (NKR_NEEDRING) until it leaves
+netmap mode. A kring opened later is on already, and netmap doesn't call
+nm_register; one closed while others stay open stays on, the NIC keeps
+its buffers and the next user goes on from hwcur and hwtail.
+
+Out of netmap mode netmap_reset() returns before it puts the krings
+off: they are put off here. The channels are reopened if creating the
+rings fails.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+diff --git a/LINUX/mlx5_netmap_linux.h b/LINUX/mlx5_netmap_linux.h
+--- a/LINUX/mlx5_netmap_linux.h
++++ b/LINUX/mlx5_netmap_linux.h
+@@ -84,6 +84,7 @@
+ #include <bsd_glue.h>
+ #include <net/netmap.h>
+ #include <dev/netmap/netmap_kern.h>
++#include <dev/netmap/netmap_mem2.h>
+ 
+ #ifdef NETMAP_MLX5_MAIN
+ 
+@@ -106,9 +107,55 @@ int mlx5e_netmap_configure_rx_ring(struct mlx5e_rq *rq, int ring_nr);
+ int mlx5e_netmap_config(struct netmap_adapter *na, struct nm_config_info *info);
+ void mlx5e_netmap_attach(struct NM_MLX5E_ADAPTER *adapter);
+ 
++/*
++ * All the hardware krings on, or all off.
++ *
++ * On: their netmap rings are created now, opened or not, and kept when their
++ * last user goes (NKR_NEEDRING). Off: netmap_mem_rings_delete() frees the
++ * ones without a user. Called with the port closed.
++ */
++static int mlx5e_netmap_krings_set(struct netmap_adapter *na, int onoff) {
++  enum txrx t;
++  int i, err;
++
++  for_rx_tx(t) {
++    for (i = 0; i < nma_get_nrings(na, t); i++) {
++      struct netmap_kring *kring = NMR(na, t)[i];
++
++      if (onoff) {
++        kring->nr_kflags |= NKR_NEEDRING;
++        /* netmap_reset() puts it on as the channels are opened */
++        kring->nr_pending_mode = NKR_NETMAP_ON;
++      } else {
++        kring->nr_kflags &= ~NKR_NEEDRING;
++        /* Out of native mode netmap_reset() doesn't */
++        kring->nr_pending_mode = NKR_NETMAP_OFF;
++        kring->nr_mode = NKR_NETMAP_OFF;
++      }
++    }
++  }
++  if (!onoff)
++    return 0;
++  err = netmap_mem_rings_create(na);
++  if (err)
++    mlx5e_netmap_krings_set(na, 0);
++  return err;
++}
++
+ /*
+  * Register/unregister. We are already under netmap lock.
+- * Only called on the first register or the last unregister.
++ *
++ * netmap calls it whenever a kring changes mode, not only on the first
++ * register and the last unregister. Switching the port reopens all the
++ * channels: ~0.25 s without rx on any queue. A process that opens its rings
++ * one at a time, or hands them to other processes (gbtcp's workers), would
++ * switch it on every open and close.
++ *
++ * So the port is switched with the first user and the last one only, and in
++ * netmap mode all its hardware krings are on, used or not. A kring opened
++ * later is on already: netmap doesn't call us. A kring closed while others
++ * stay open stays on, and the NIC keeps its buffers: the next user goes on
++ * from hwcur and hwtail (see rxsync)
+  */
+ int mlx5e_netmap_reg(struct netmap_adapter *na, int onoff) {
+   struct ifnet *ifp = na->ifp;
+@@ -118,6 +165,13 @@ int mlx5e_netmap_reg(struct netmap_adapter *na, int onoff) {
+   bool want_rx_cqe_compress;
+   bool have_rx_cqe_compress;
+ 
++  /*
++   * Another user keeps the port in netmap mode (active_fds doesn't count
++   * the caller yet on register, and doesn't anymore on unregister)
++   */
++  if (na->active_fds > 0)
++    return 0;
++
+   nm_prinf("mlx5e switching %s native netmap mode", onoff ? "into" : "out of");
+ 
+   /* Should we check and wait for any reset in progress to complete? */
+@@ -133,9 +187,13 @@ int mlx5e_netmap_reg(struct netmap_adapter *na, int onoff) {
+ 
+   /* enable or disable flags and callbacks in na and ifp */
+   if (onoff) {
++    err = mlx5e_netmap_krings_set(na, 1);
++    if (err)
++      goto out_open;
+     nm_set_native_flags(na);
+   } else {
+     nm_clear_native_flags(na);
++    mlx5e_netmap_krings_set(na, 0);
+   }
+ 
+   /*
+@@ -150,13 +208,17 @@ int mlx5e_netmap_reg(struct netmap_adapter *na, int onoff) {
+       goto out_unlock;
+   }
+ 
+-  if (was_opened)
+-    err = mlx5e_open_locked(adapter->netdev);
+-
+-  if (err)
+-    netdev_err(adapter->netdev,
+-               "mlx5e_netmap_reg: mlx5e_open_locked returned err code %d\n",
+-               err);
++out_open:
++  if (was_opened) {
++    int open_err = mlx5e_open_locked(adapter->netdev);
++
++    if (open_err)
++      netdev_err(adapter->netdev,
++                 "mlx5e_netmap_reg: mlx5e_open_locked returned err code %d\n",
++                 open_err);
++    if (!err)
++      err = open_err;
++  }
+ 
+ out_unlock:
+   mutex_unlock(&adapter->state_lock);
+-- 
+2.43.0
+

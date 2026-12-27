@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konstantin Kogdenko <k.kogdenko@gmail.com>
+Date: Mon, 23 Nov 2026 19:18:56 +0300
+Subject: [PATCH 4/6] linux/mlx5: build MLNX_EN without
+ UDP_TUNNEL_NIC_INFO_MAY_SLEEP
+
+Upstream Linux removed UDP_TUNNEL_NIC_INFO_MAY_SLEEP, and some distro
+kernels backported the removal (e.g. Ubuntu 6.8.0-149). MLNX_EN
+releases older than that still use it in en_main.c, which then fails
+to build against those kernels.
+
+When the kernel's include/net/udp_tunnel.h has no such flag, drop it
+from en_main.c before MLNX_EN's configure.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ LINUX/mlx5-config.sh_ | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/LINUX/mlx5-config.sh_ b/LINUX/mlx5-config.sh_
+index 94d1e095..6241c788 100755
+--- a/LINUX/mlx5-config.sh_
++++ b/LINUX/mlx5-config.sh_
+@@ -7,4 +7,12 @@ fi
+ LINVER=$(@SRCDIR@/scripts/vers @LIN_VER@ -C)
+ 
+ cd mlx5
++
++# Some distro kernels (e.g. Ubuntu 6.8.0-149) backported the upstream removal
++# of UDP_TUNNEL_NIC_INFO_MAY_SLEEP, which older MLNX_EN releases still use.
++if ! grep -q UDP_TUNNEL_NIC_INFO_MAY_SLEEP @KSRC@/include/net/udp_tunnel.h 2>/dev/null; then
++	sed -i -e 's/UDP_TUNNEL_NIC_INFO_MAY_SLEEP *| *//' \
++		drivers/net/ethernet/mellanox/mlx5/core/en_main.c
++fi
++
+ ./configure --mlnx_en --kernel-version=$LINVER --kernel-sources=@KSRC@ -j$(nproc)

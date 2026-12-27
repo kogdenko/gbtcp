@@ -32,11 +32,12 @@
 #define STRSZ(s) (s), (sizeof(s) - 1)
 
 #ifndef dbg
-#define dbg(fmt, ...) do { \
-	printf("%-20s %-5d %-20s: ", __FILE__, __LINE__, __func__); \
-	printf(fmt, ##__VA_ARGS__); \
-	printf("\n"); \
-} while (0)
+#define dbg(fmt, ...) \
+	do { \
+		printf("%-20s %-5d %-20s: ", __FILE__, __LINE__, __func__); \
+		printf(fmt, ##__VA_ARGS__); \
+		printf("\n"); \
+	} while (0)
 #endif /* dbg */
 
 #define ASSERT(e, expr) \
@@ -44,18 +45,18 @@
 		assertion_failed(e, #expr, __FILE__, __LINE__); \
 	}
 #define TRACE_API(func, compar) \
-do { \
-	int UNIQV(rc); \
-	printf("%s ... ", #func); \
-	fflush(stdout); \
-	UNIQV(rc) = (func); \
-	if (!(UNIQV(rc) compar)) { \
-		trace_api_failed(UNIQV(rc)); \
-		exit(1); \
-	} else { \
-		printf("Ok, %d\n", UNIQV(rc)); \
-	} \
-} while (0)
+	do { \
+		int UNIQV(rc); \
+		printf("%s ... ", #func); \
+		fflush(stdout); \
+		UNIQV(rc) = (func); \
+		if (!(UNIQV(rc) compar)) { \
+			trace_api_failed(UNIQV(rc)); \
+			exit(1); \
+		} else { \
+			printf("Ok, %d\n", UNIQV(rc)); \
+		} \
+	} while (0)
 
 void die(int errnum, const char *format, ...)
 	__attribute__((format(printf, 2, 3)));
